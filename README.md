@@ -5,6 +5,7 @@ React and TypeScript workspace for exploring uploaded documents, comparing retri
 ## Features
 
 - Upload PDF, DOCX, and Markdown documents and browse extracted document metadata.
+- Delete documents from the current workspace with a confirmation step.
 - Compare keyword, vector, and hybrid retrieval using a shared query, document selection, and top-k setting.
 - Compare retrieved evidence or generated answers, citations, timing, and faithfulness assessments.
 - Build labeled benchmark cases from selected source-text passages, save benchmark datasets, rerun them, and inspect run history.
@@ -23,9 +24,9 @@ Copy-Item .env.example .env
 npm run dev
 ```
 
-Open the Vite URL shown in the terminal (normally `http://localhost:5173`). The default API base URL is `http://localhost:8000/api/v1`.
+Open the Vite URL shown in the terminal (normally `http://localhost:5173`). By default, the API uses the same host as the page (for example, `http://127.0.0.1:5176` calls `http://127.0.0.1:8000/api/v1`). This keeps the session cookie on the same site during local development.
 
-To use a different backend, set `VITE_API_BASE_URL` in `.env` before starting Vite:
+To use a different backend, set `VITE_API_BASE_URL` in `.env` before starting Vite. Keep the frontend and API on the same site when using cookie-based sessions:
 
 ```dotenv
 VITE_API_BASE_URL=http://localhost:8000/api/v1

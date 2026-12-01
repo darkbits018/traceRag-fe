@@ -1,0 +1,213 @@
+.rag-diagram {
+  display: grid;
+  grid-template-columns: 1fr 34px 1fr 34px 1fr;
+  align-items: stretch;
+  gap: 6px;
+  margin: 24px 0 12px;
+}
+
+.diagram-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lane-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-on-dark-muted);
+  margin: 0 2px 2px;
+}
+
+.diagram-node {
+  min-height: 58px;
+  border: 1px solid var(--line-dark);
+  border-radius: var(--radius-inner);
+  background: var(--surface-instrument-elevated);
+  color: var(--ink-on-dark);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.diagram-node-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-chip);
+  background: #252e42;
+  color: var(--ink-on-dark-muted);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.diagram-node-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.diagram-node strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diagram-node span {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-on-dark-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diagram-node-check {
+  margin-left: auto;
+  color: var(--signal-emerald);
+  flex: none;
+}
+
+.diagram-node.pending {
+  opacity: 0.55;
+}
+
+.diagram-node.active {
+  opacity: 1;
+  border-color: #748ffc;
+  background: rgba(59, 91, 219, 0.18);
+  box-shadow: 0 0 0 3px rgba(116, 143, 252, 0.16);
+}
+
+.diagram-node.active .diagram-node-icon {
+  background: var(--signal-indigo);
+  color: #ffffff;
+}
+
+.diagram-node.done {
+  opacity: 1;
+  border-color: rgba(12, 166, 120, 0.45);
+  background: rgba(12, 166, 120, 0.12);
+}
+
+.diagram-node.done .diagram-node-icon {
+  background: rgba(12, 166, 120, 0.22);
+  color: #63e6be;
+}
+
+.diagram-spine {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  align-items: center;
+  padding: 26px 0 6px;
+}
+
+.diagram-spine::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 32px;
+  bottom: 12px;
+  width: 1.5px;
+  background: var(--line-dark);
+  transform: translateX(-50%);
+}
+
+.diagram-spine span {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid #475569;
+  background: var(--surface-instrument);
+  z-index: 1;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.diagram-spine.lit::before {
+  background: rgba(116, 143, 252, 0.45);
+}
+
+.diagram-spine.lit span {
+  border-color: #748ffc;
+  background: #748ffc;
+}
+
+.diagram-caption {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ink-on-dark-muted);
+  margin: 4px 0 22px;
+}
+
+.diagram-caption span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.caption-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.caption-dot.active {
+  background: #748ffc;
+}
+
+.caption-dot.done {
+  background: var(--signal-emerald);
+}
+
+.caption-dot.pending {
+  background: #475569;
+}
+
+.retrieval-empty {
+  margin-top: auto;
+  border: 1px dashed var(--line-dark);
+  border-radius: var(--radius-inner);
+  color: var(--ink-on-dark-muted);
+  font-size: 12.5px;
+  padding: 20px 16px;
+  text-align: center;
+}
+
+@media (max-width: 700px) {
+  .rag-diagram {
+    grid-template-columns: 1fr 22px 1fr 22px 1fr;
+    gap: 4px;
+  }
+
+  .diagram-node {
+    min-height: 52px;
+    padding: 8px 7px;
+    gap: 6px;
+  }
+
+  .diagram-node-icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .diagram-node strong {
+    font-size: 11px;
+  }
+
+  .diagram-node span {
+    font-size: 9px;
+  }
+}
