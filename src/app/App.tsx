@@ -5,21 +5,34 @@ import {
   Clock3,
   Database,
   FileText,
+  FolderPlus,
   Gauge,
   GitBranch,
   Layers3,
   MessageSquare,
   Network,
+  PanelLeftClose,
+  PanelRightClose,
+  Plus,
   Search,
   Send,
+  SlidersHorizontal,
   Terminal,
+  Trash2,
   UploadCloud,
   User,
   X,
   Zap,
 } from 'lucide-react'
+import { SystemFlowGraph, type IngestionStep, type QueryStep } from '../components/SystemFlowGraph'
 
-type Step = 'idle' | 'searching' | 'retrieved' | 'generating' | 'complete'
+type Step = QueryStep
+type KnowledgeBase = {
+  id: string
+  name: string
+  documents: string[]
+  chunk_count: number
+}
 type Message = {
   role: 'user' | 'assistant'
   text: string
@@ -49,23 +62,144 @@ const suggestions = [
   'What is included in the Pro plan?',
 ]
 
+const STAGE_DETAILS: Record<
+  string,
+  { badge: string; title: string; desc: string; input: string; output: string }
+> = {
+  load: {
+    badge: '1.1 Load',
+    title: 'Load Source Documents',
+    desc: 'Reads .txt, .md, and .markdown files from the active knowledge base folder.',
+    input: 'Uploaded file',
+    output: '[{ name, text }]',
+  },
+  chunk: {
+    badge: '1.2 Chunk',
+    title: 'Paragraph Chunking',
+    desc: 'Splits document text on blank lines into labeled paragraph passages.',
+    input: 'Raw text',
+    output: '[{ document, section, text }]',
+  },
+  'embed-i': {
+    badge: '1.3 Embed',
+    title: 'Batch Passage Embedding',
+    desc: 'Encodes all chunks into normalized 384-dim vectors using all-MiniLM-L6-v2.',
+    input: 'Chunk texts',
+    output: '384-dim vectors',
+  },
+  store: {
+    badge: '1.4 Store',
+    title: 'Persist to Vector Store',
+    desc: 'Saves passage text and embedding vectors to vector_store.json.',
+    input: 'Chunks + vectors',
+    output: 'vector_store.json',
+  },
+  storage: {
+    badge: 'Storage',
+    title: 'Per-KB Vector Store',
+    desc: 'Each knowledge base stores its own isolated vector_store.json index on disk.',
+    input: 'KB id',
+    output: 'Isolated index',
+  },
+  question: {
+    badge: '2.1 Question',
+    title: 'User Query Input',
+    desc: 'Receives the question scoped to the currently active knowledge base.',
+    input: '{ question, kb }',
+    output: 'Query string',
+  },
+  embedding: {
+    badge: '2.2 Embed',
+    title: 'Query Embedding',
+    desc: 'Encodes only the incoming question into a normalized 384-dim vector.',
+    input: 'Question text',
+    output: '1 × 384-dim vec',
+  },
+  retrieve: {
+    badge: '2.3 Search',
+    title: 'Cosine Similarity Search',
+    desc: 'Computes dot product between the query vector and every stored chunk vector.',
+    input: 'Query + stored vecs',
+    output: 'Scored records',
+  },
+  rerank: {
+    badge: '2.4 Rank',
+    title: 'Sort & Top-K Selection',
+    desc: 'Sorts passages descending by similarity score and keeps the top 4.',
+    input: 'All scored chunks',
+    output: 'Top 4 passages',
+  },
+  context: {
+    badge: '2.5 Context',
+    title: 'Context & Source Assembly',
+    desc: 'Picks the #1 highest-scoring passage and attaches filename, section, and confidence.',
+    input: 'Top 4 passages',
+    output: 'Best #1 + citation',
+  },
+  answer: {
+    badge: '2.6 Answer',
+    title: 'Grounded Response & Trace',
+    desc: 'Returns the grounded answer, citation, metrics, and plain-English trace events.',
+    input: 'Assembled context',
+    output: 'Answer + trace',
+  },
+}
+
+const EMBEDDING_OPTIONS = [
+  { id: 'all-MiniLM-L6-v2', short: 'MiniLM-L6', label: 'MiniLM-L6 (384d · Fast)' },
+  { id: 'BAAI/bge-small-en-v1.5', short: 'BGE-Small', label: 'BGE-Small (384d · Retrieval)' },
+  { id: 'all-mpnet-base-v2', short: 'MPNet-Base', label: 'MPNet-Base (768d · Accurate)' },
+]
+
+const LLM_OPTIONS = [
+  { id: 'extractive', label: 'None (Extractive)', defaultModel: 'extractive' },
+  { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-2.5-flash' },
+  { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-4o-mini' },
+  { id: 'ollama', label: 'Ollama (Local)', defaultModel: 'llama3.2' },
+]
+
 function App() {
-  const [documents, setDocuments] = useState<string[]>([])
+  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([
+    { id: 'default', name: 'Default', documents: [], chunk_count: 0 },
+  ])
+  const [activeKb, setActiveKb] = useState('default')
+  const [newKbName, setNewKbName] = useState('')
+  const [kbStatus, setKbStatus] = useState<string | null>(null)
+  const [confirmDeleteKb, setConfirmDeleteKb] = useState<string | null>(null)
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState<string | null>(null)
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null)
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState<Message[]>([])
   const [step, setStep] = useState<Step>('idle')
   const [logs, setLogs] = useState<Log[]>([])
   const [tab, setTab] = useState<'flow' | 'logs'>('flow')
-  const [showUpload, setShowUpload] = useState(false)
+  const [traceOpen, setTraceOpen] = useState(true)
+  const [docsOpen, setDocsOpen] = useState(false)
+  const [docsTab, setDocsTab] = useState<'indexed' | 'upload'>('indexed')
   const [isDragging, setIsDragging] = useState(false)
   const [uploadStatus, setUploadStatus] = useState<string | null>(null)
+  const [ingestionStep, setIngestionStep] = useState<IngestionStep>('idle')
+  const [ingestionChunks, setIngestionChunks] = useState<number | null>(null)
+  const [inspectedStage, setInspectedStage] = useState<string | null>(null)
+  const [showModelSettings, setShowModelSettings] = useState(false)
+  const [embeddingModel, setEmbeddingModel] = useState('all-MiniLM-L6-v2')
+  const [llmProvider, setLlmProvider] = useState('extractive')
+  const [llmModel, setLlmModel] = useState('extractive')
+  const [apiKey, setApiKey] = useState('')
   const [sourceInfo, setSourceInfo] = useState<TraceResponse['source']>(null)
   const [metricsData, setMetricsData] = useState<TraceResponse['metrics'] | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const timeoutsRef = useRef<number[]>([])
 
   const isRunning = step !== 'idle' && step !== 'complete'
+
+  const shortEmbeddingName = useMemo(
+    () =>
+      EMBEDDING_OPTIONS.find((item) => item.id === embeddingModel)?.short ??
+      embeddingModel.split('/').pop() ??
+      embeddingModel,
+    [embeddingModel]
+  )
 
   const metrics = useMemo(
     () => ({
@@ -74,18 +208,37 @@ function App() {
       confidence: metricsData ? `${Math.round(metricsData.grounding_confidence * 100)}%` : '—',
       model:
         metricsData && 'embedding_model' in metricsData && metricsData.embedding_model
-          ? String(metricsData.embedding_model).replace('all-MiniLM-L6-v2', 'MiniLM-L6')
-          : '—',
+          ? String(metricsData.embedding_model)
+              .replace('all-MiniLM-L6-v2', 'MiniLM-L6')
+              .replace('BAAI/bge-small-en-v1.5', 'BGE-Small')
+              .replace('all-mpnet-base-v2', 'MPNet-Base')
+          : shortEmbeddingName,
     }),
-    [metricsData]
+    [metricsData, shortEmbeddingName]
   )
 
-  const refreshWorkspace = async () => {
+  const activeKbObj = useMemo(
+    () => knowledgeBases.find((item) => item.id === activeKb) ?? knowledgeBases[0],
+    [knowledgeBases, activeKb]
+  )
+
+  const refreshWorkspace = async (targetKb = activeKb) => {
     try {
-      const response = await fetch(`${API_URL}/workspace`)
+      const response = await fetch(`${API_URL}/workspace?kb=${encodeURIComponent(targetKb)}`)
       if (!response.ok) throw new Error('Workspace unavailable')
       const data = await response.json()
-      setDocuments(data.documents ?? [])
+      if (Array.isArray(data.knowledge_bases) && data.knowledge_bases.length > 0) {
+        setKnowledgeBases(data.knowledge_bases)
+      } else {
+        setKnowledgeBases([
+          {
+            id: targetKb,
+            name: targetKb === 'default' ? 'Default' : targetKb,
+            documents: data.documents ?? [],
+            chunk_count: data.chunk_count ?? 0,
+          },
+        ])
+      }
       setBackendOnline(true)
     } catch {
       setBackendOnline(false)
@@ -109,15 +262,6 @@ function App() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, step])
-
-  useEffect(() => {
-    if (!showUpload) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setShowUpload(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [showUpload])
 
   const addLog = (kind: string, text: string) => {
     const time =
@@ -159,7 +303,14 @@ function App() {
       const response = await fetch(`${API_URL}/trace`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: next }),
+        body: JSON.stringify({
+          question: next,
+          kb: activeKb,
+          embedding_model: embeddingModel,
+          llm_provider: llmProvider,
+          llm_model: llmModel,
+          api_key: apiKey,
+        }),
       })
       if (!response.ok) throw new Error(`Trace request failed (${response.status})`)
       const result: TraceResponse = await response.json()
@@ -202,24 +353,129 @@ function App() {
     }
   }
 
+  const createKnowledgeBase = async (event: FormEvent) => {
+    event.preventDefault()
+    const trimmed = newKbName.trim()
+    if (!trimmed) return
+    setKbStatus('Creating...')
+    try {
+      const response = await fetch(`${API_URL}/knowledge-bases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmed }),
+      })
+      if (!response.ok) throw new Error('Failed to create knowledge base')
+      const result = await response.json()
+      if (result.ok === false) {
+        setKbStatus(result.message ?? 'Could not create knowledge base.')
+        return
+      }
+      if (Array.isArray(result.knowledge_bases)) {
+        setKnowledgeBases(result.knowledge_bases)
+      }
+      if (result.knowledge_base?.id) {
+        setActiveKb(result.knowledge_base.id)
+      }
+      setNewKbName('')
+      setKbStatus(null)
+    } catch {
+      setKbStatus('Backend unavailable. Could not create knowledge base.')
+    }
+  }
+
+  const deleteKnowledgeBase = async (kbId: string) => {
+    if (kbId === 'default') return
+    setKbStatus('Deleting...')
+    try {
+      const response = await fetch(
+        `${API_URL}/knowledge-bases/${encodeURIComponent(kbId)}`,
+        { method: 'DELETE' }
+      )
+      if (!response.ok) throw new Error('Failed to delete knowledge base')
+      const result = await response.json()
+      if (result.ok === false) {
+        setKbStatus(result.message ?? 'Could not delete knowledge base.')
+        return
+      }
+      if (Array.isArray(result.knowledge_bases)) {
+        setKnowledgeBases(result.knowledge_bases)
+      }
+      if (activeKb === kbId) {
+        setActiveKb('default')
+      }
+      setConfirmDeleteKb(null)
+      setKbStatus(null)
+    } catch {
+      setKbStatus('Backend unavailable. Could not delete knowledge base.')
+    }
+  }
+
   const uploadFile = async (file: File) => {
-    setUploadStatus('Indexing document...')
+    setUploadStatus(`Ingesting ${file.name} into ${activeKbObj?.name ?? 'Default'}...`)
+    setIngestionChunks(null)
+    setIngestionStep('load')
+    addLog('query', `Ingesting “${file.name}” into ${activeKbObj?.name ?? 'Default'}.`)
+
+    const t1 = window.setTimeout(() => setIngestionStep('chunk'), 220)
+    const t2 = window.setTimeout(() => setIngestionStep('embed'), 460)
+
     const form = new FormData()
     form.append('file', file)
     try {
-      const response = await fetch(`${API_URL}/documents`, { method: 'POST', body: form })
+      const response = await fetch(
+        `${API_URL}/documents?kb=${encodeURIComponent(activeKb)}&embedding_model=${encodeURIComponent(embeddingModel)}`,
+        { method: 'POST', body: form }
+      )
+      window.clearTimeout(t1)
+      window.clearTimeout(t2)
       if (!response.ok) throw new Error('Upload failed')
       const result = await response.json()
       if (result.ok === false) {
+        setIngestionStep('idle')
         setUploadStatus(result.message ?? 'Unsupported file format.')
+        addLog('error', result.message ?? 'Unsupported file format.')
         return
       }
-      await refreshWorkspace()
-      setUploadStatus(null)
-      setShowUpload(false)
+      setIngestionStep('store')
+      setIngestionChunks(result.chunk_count ?? null)
+      await refreshWorkspace(activeKb)
+      const dims = result.ingestion?.dimensions ?? 384
+      const embMs = result.ingestion?.embedding_ms ?? 0
+      addLog('embedding', `Chunked and embedded “${file.name}” (${dims} dimensions) in ${embMs} ms.`)
+      window.setTimeout(() => {
+        setIngestionStep('done')
+        setUploadStatus(`Stored ${result.chunk_count ?? 0} passages in ${activeKbObj?.name ?? 'Default'}.`)
+        addLog('done', `Stored ${result.chunk_count ?? 0} total vectors in ${activeKbObj?.name ?? 'Default'}.`)
+      }, 320)
     } catch {
+      window.clearTimeout(t1)
+      window.clearTimeout(t2)
+      setIngestionStep('idle')
       setUploadStatus('Could not reach the backend to index this file.')
       addLog('error', 'Backend rejected the document upload.')
+    }
+  }
+
+  const deleteDocument = async (kbId: string, filename: string) => {
+    setKbStatus(`Removing ${filename}...`)
+    try {
+      const response = await fetch(
+        `${API_URL}/documents/${encodeURIComponent(filename)}?kb=${encodeURIComponent(kbId)}`,
+        { method: 'DELETE' }
+      )
+      if (!response.ok) throw new Error('Failed to delete document')
+      const result = await response.json()
+      if (result.ok === false) {
+        setKbStatus(result.message ?? 'Could not delete document.')
+        return
+      }
+      if (Array.isArray(result.knowledge_bases)) {
+        setKnowledgeBases(result.knowledge_bases)
+      }
+      setConfirmDeleteDoc(null)
+      setKbStatus(null)
+    } catch {
+      setKbStatus('Backend unavailable. Could not delete document.')
     }
   }
 
@@ -283,59 +539,361 @@ function App() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <Network size={16} />
-          </div>
-          <div className="brand-copy">
-            <strong>TraceRAG</strong>
-            <span>Retrieval trace workbench</span>
-          </div>
-        </div>
+      {docsOpen ? (
+          <aside className="docs-bay" aria-label="Knowledge base">
+            <div className="docs-header">
+              <div className="docs-tabs" role="tablist" aria-label="Knowledge base views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={docsTab === 'indexed'}
+                  className={docsTab === 'indexed' ? 'selected' : ''}
+                  onClick={() => setDocsTab('indexed')}
+                >
+                  <Database size={14} />
+                  <span>Knowledge base</span>
+                  <span className="docs-count">{knowledgeBases.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={docsTab === 'upload'}
+                  className={docsTab === 'upload' ? 'selected' : ''}
+                  onClick={() => {
+                    setUploadStatus(null)
+                    setDocsTab('upload')
+                  }}
+                >
+                  <UploadCloud size={14} />
+                  <span>Add document</span>
+                </button>
+              </div>
 
-        <div className="topbar-actions">
-          <span
-            className={`connection-pill ${
-              backendOnline === false ? 'offline' : backendOnline === true ? 'online' : 'checking'
-            }`}
-          >
-            <i aria-hidden="true" />
-            {backendOnline === false
-              ? 'Backend offline'
-              : backendOnline === true
-                ? 'Local engine online'
-                : 'Connecting'}
-          </span>
+              <button
+                type="button"
+                className="docs-collapse-btn"
+                aria-label="Collapse knowledge base"
+                title="Collapse knowledge base"
+                onClick={() => setDocsOpen(false)}
+              >
+                <PanelLeftClose size={16} />
+              </button>
+            </div>
 
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => {
-              setUploadStatus(null)
-              setShowUpload(true)
-            }}
-          >
-            <Database size={14} />
-            <span>{documents.length} indexed</span>
-          </button>
+            <div className="docs-content">
+              {docsTab === 'indexed' ? (
+                <div className="indexed-list">
+                  <div className="docs-intro">
+                    <h2>Knowledge bases</h2>
+                    <p>Create collections and manage the documents inside each one.</p>
+                  </div>
 
-          <button
-            type="button"
-            className="button primary"
-            onClick={() => {
-              setUploadStatus(null)
-              setShowUpload(true)
-            }}
-          >
-            <UploadCloud size={14} />
-            <span>Add document</span>
-          </button>
-        </div>
-      </header>
+                  <form className="kb-create-form" onSubmit={createKnowledgeBase}>
+                    <input
+                      value={newKbName}
+                      onChange={(event) => setNewKbName(event.target.value)}
+                      placeholder="New knowledge base name…"
+                      aria-label="New knowledge base name"
+                    />
+                    <button type="submit" disabled={!newKbName.trim()} title="Create knowledge base">
+                      <Plus size={14} />
+                      <span>Create</span>
+                    </button>
+                  </form>
 
-      <main className="workbench">
-        <section className="panel chat-panel" aria-label="Document conversation">
+                  {kbStatus && <div className="upload-status">{kbStatus}</div>}
+
+                  <div className="kb-list">
+                    {knowledgeBases.map((kb) => {
+                      const isSelected = kb.id === activeKb
+                      return (
+                        <div className={`kb-card ${isSelected ? 'active' : ''}`} key={kb.id}>
+                          <div className="kb-card-head">
+                            <button
+                              type="button"
+                              className="kb-card-select"
+                              onClick={() => {
+                                setActiveKb(kb.id)
+                                setConfirmDeleteKb(null)
+                              }}
+                            >
+                              <div className="kb-card-title">
+                                <FolderPlus size={14} />
+                                <strong>{kb.name}</strong>
+                              </div>
+                              <div className="kb-card-meta">
+                                {isSelected && <span className="kb-active-badge">Active</span>}
+                                <span className="kb-file-count">{kb.documents.length}</span>
+                              </div>
+                            </button>
+
+                            {kb.id !== 'default' && (
+                              confirmDeleteKb === kb.id ? (
+                                <div className="kb-delete-confirm">
+                                  <button
+                                    type="button"
+                                    className="kb-confirm-yes"
+                                    onClick={() => void deleteKnowledgeBase(kb.id)}
+                                  >
+                                    Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="kb-confirm-no"
+                                    onClick={() => setConfirmDeleteKb(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="kb-delete-btn"
+                                  aria-label={`Delete ${kb.name}`}
+                                  title={`Delete ${kb.name}`}
+                                  onClick={() => setConfirmDeleteKb(kb.id)}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              )
+                            )}
+                          </div>
+
+                          {isSelected && (
+                            <div className="kb-card-body">
+                              {kb.documents.length === 0 ? (
+                                <p className="kb-empty-docs">No documents in this knowledge base yet.</p>
+                              ) : (
+                                <ul>
+                                  {kb.documents.map((doc) => {
+                                    const docKey = `${kb.id}:${doc}`
+                                    return (
+                                      <li key={doc}>
+                                        <FileText size={13} />
+                                        <span className="doc-name">{doc}</span>
+                                        {confirmDeleteDoc === docKey ? (
+                                          <div className="doc-delete-confirm">
+                                            <button
+                                              type="button"
+                                              className="doc-confirm-yes"
+                                              aria-label={`Confirm delete ${doc}`}
+                                              title="Confirm delete"
+                                              onClick={() => void deleteDocument(kb.id, doc)}
+                                            >
+                                              <Check size={12} />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="doc-confirm-no"
+                                              aria-label="Cancel delete"
+                                              title="Cancel"
+                                              onClick={() => setConfirmDeleteDoc(null)}
+                                            >
+                                              <X size={12} />
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            className="doc-delete-btn"
+                                            aria-label={`Delete ${doc}`}
+                                            title={`Delete ${doc}`}
+                                            onClick={() => setConfirmDeleteDoc(docKey)}
+                                          >
+                                            <Trash2 size={12} />
+                                          </button>
+                                        )}
+                                      </li>
+                                    )
+                                  })}
+                                </ul>
+                              )}
+                              <button
+                                type="button"
+                                className="button primary docs-upload-cta"
+                                onClick={() => {
+                                  setUploadStatus(null)
+                                  setDocsTab('upload')
+                                }}
+                              >
+                                <UploadCloud size={14} />
+                                <span>Add document to {kb.name}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="docs-upload-pane">
+                  <div className="docs-intro">
+                    <h2>Add a document</h2>
+                    <p>Upload plain text or Markdown files into the selected knowledge base.</p>
+                  </div>
+
+                  <label className="kb-target-select">
+                    <span>Target knowledge base</span>
+                    <select
+                      value={activeKb}
+                      onChange={(event) => setActiveKb(event.target.value)}
+                    >
+                      {knowledgeBases.map((kb) => (
+                        <option key={kb.id} value={kb.id}>
+                          {kb.name} ({kb.documents.length} files)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label
+                    className={`dropzone ${isDragging ? 'dragging' : ''}`}
+                    onDragOver={(event) => {
+                      event.preventDefault()
+                      setIsDragging(true)
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={handleDrop}
+                  >
+                    <UploadCloud size={24} />
+                    <strong>Choose a file or drop it here</strong>
+                    <span>Supports .txt, .md, and .markdown</span>
+                    <input
+                      type="file"
+                      accept=".txt,.md,.markdown"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0]
+                        if (file) void uploadFile(file)
+                      }}
+                    />
+                  </label>
+
+                  {uploadStatus && <div className="upload-status">{uploadStatus}</div>}
+
+                  <div className="ingestion-box" aria-label="Ingestion pipeline">
+                    <div className="ingestion-box-head">
+                      <span>Ingestion pipeline</span>
+                      <b>{activeKbObj?.name ?? 'Default'}</b>
+                    </div>
+                    <div className="ingestion-flow">
+                      {(
+                        [
+                          { key: 'load', label: '1. Load', sub: '.txt / .md', Icon: FileText },
+                          { key: 'chunk', label: '2. Chunk', sub: 'Passages', Icon: Layers3 },
+                          { key: 'embed', label: '3. Embed', sub: 'MiniLM-L6', Icon: Network },
+                          {
+                            key: 'store',
+                            label: '4. Store',
+                            sub: ingestionChunks !== null ? `${ingestionChunks} vectors` : 'Vector store',
+                            Icon: Database,
+                          },
+                        ] as const
+                      ).map((stage, idx, arr) => {
+                        const order: IngestionStep[] = ['load', 'chunk', 'embed', 'store', 'done']
+                        const cur = ingestionStep === 'idle' ? -1 : order.indexOf(ingestionStep)
+                        const state =
+                          cur > idx || ingestionStep === 'done'
+                            ? 'done'
+                            : cur === idx
+                              ? 'active'
+                              : 'pending'
+                        const StageIcon = stage.Icon
+                        return (
+                          <div className="ingestion-step-wrap" key={stage.key}>
+                            <div className={`ingestion-node ${state}`}>
+                              <div className="ingestion-node-icon">
+                                <StageIcon size={13} />
+                              </div>
+                              <div className="ingestion-node-copy">
+                                <strong>{stage.label}</strong>
+                                <span>{stage.sub}</span>
+                              </div>
+                              {state === 'done' && (
+                                <Check size={12} className="ingestion-check" aria-hidden="true" />
+                              )}
+                            </div>
+                            {idx < arr.length - 1 && (
+                              <div
+                                className={`ingestion-connector ${cur > idx ? 'lit' : ''}`}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </aside>
+        ) : (
+          <aside className="docs-expand-rail" aria-label="Collapsed knowledge base tabs">
+            <div className="rail-tabs">
+              <button
+                type="button"
+                className={`rail-tab left ${docsTab === 'indexed' ? 'selected' : ''}`}
+                title="Open Knowledge base"
+                onClick={() => {
+                  setDocsTab('indexed')
+                  setDocsOpen(true)
+                }}
+              >
+                <Database size={14} />
+                <span>Knowledge base</span>
+                <b className="rail-kb-count">{knowledgeBases.length}</b>
+              </button>
+
+              <button
+                type="button"
+                className={`rail-tab left ${docsTab === 'upload' ? 'selected' : ''}`}
+                title="Add document"
+                onClick={() => {
+                  setUploadStatus(null)
+                  setDocsTab('upload')
+                  setDocsOpen(true)
+                }}
+              >
+                <UploadCloud size={14} />
+                <span>Add document</span>
+              </button>
+            </div>
+          </aside>
+        )}
+
+        <div className="center-stage">
+          <header className="topbar">
+            <div className="topbar-spacer" aria-hidden="true" />
+            <div className="brand">
+              <div className="brand-mark" aria-hidden="true">
+                <Network size={16} />
+              </div>
+              <div className="brand-copy">
+                <strong>TraceRAG</strong>
+                <span>Retrieval trace workbench</span>
+              </div>
+            </div>
+
+            <div className="topbar-actions">
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  className="topbar-clear-btn"
+                  onClick={() => {
+                    setMessages([])
+                    setSourceInfo(null)
+                    setMetricsData(null)
+                    setStep('idle')
+                  }}
+                >
+                  Clear chat
+                </button>
+              )}
+            </div>
+          </header>
+
+          <section className="panel chat-panel" aria-label="Document conversation">
           <div className="panel-header">
             <div className="panel-heading">
               <div className="panel-icon" aria-hidden="true">
@@ -346,11 +904,85 @@ function App() {
                 <p>Every response links directly to the passage that grounded it.</p>
               </div>
             </div>
-            <span className="model-chip">
-              <Bot size={13} />
-              <span>MiniLM-L6</span>
-            </span>
+            <div className="panel-header-chips">
+              <span className="kb-header-chip" title="Active knowledge base">
+                <Database size={12} />
+                <span>{activeKbObj?.name ?? 'Default'}</span>
+              </span>
+              <button
+                type="button"
+                className={`model-chip-btn ${showModelSettings ? 'active' : ''}`}
+                title="Change embedding model and LLM"
+                onClick={() => setShowModelSettings((prev) => !prev)}
+              >
+                <SlidersHorizontal size={12} />
+                <span>
+                  {shortEmbeddingName} · {llmProvider === 'extractive' ? 'Extractive' : llmModel}
+                </span>
+              </button>
+            </div>
           </div>
+
+          {showModelSettings && (
+            <div className="model-settings-bar" aria-label="Model configuration">
+              <label>
+                <span>Embedding model</span>
+                <select
+                  value={embeddingModel}
+                  onChange={(event) => setEmbeddingModel(event.target.value)}
+                >
+                  {EMBEDDING_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label>
+                <span>LLM</span>
+                <select
+                  value={llmProvider}
+                  onChange={(event) => {
+                    const next = event.target.value
+                    setLlmProvider(next)
+                    const found = LLM_OPTIONS.find((item) => item.id === next)
+                    if (found) setLlmModel(found.defaultModel)
+                  }}
+                >
+                  {LLM_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {llmProvider !== 'extractive' && (
+                <>
+                  <label>
+                    <span>Model name</span>
+                    <input
+                      value={llmModel}
+                      onChange={(event) => setLlmModel(event.target.value)}
+                      placeholder="Model id"
+                    />
+                  </label>
+                  {(llmProvider === 'gemini' || llmProvider === 'openai') && (
+                    <label>
+                      <span>API key (or .env)</span>
+                      <input
+                        type="password"
+                        value={apiKey}
+                        onChange={(event) => setApiKey(event.target.value)}
+                        placeholder="Optional if set in .env"
+                      />
+                    </label>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           <div className="message-list">
             {messages.length === 0 && !isRunning ? (
@@ -472,86 +1104,110 @@ function App() {
             </div>
           </form>
         </section>
+        </div>
 
-        <section className="trace-bay" aria-label="Live retrieval trace">
-          <div className="trace-header">
-            <div className="trace-tabs" role="tablist" aria-label="Trace views">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'flow'}
-                className={tab === 'flow' ? 'selected' : ''}
-                onClick={() => setTab('flow')}
-              >
-                <GitBranch size={14} />
-                <span>System flow</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'logs'}
-                className={tab === 'logs' ? 'selected' : ''}
-                onClick={() => setTab('logs')}
-              >
-                <Terminal size={14} />
-                <span>Execution logs</span>
-                {logs.length > 0 && <span className="log-count">{logs.length}</span>}
-              </button>
+        {traceOpen ? (
+          <section className="trace-bay" aria-label="Live retrieval trace">
+            <div className="trace-header">
+              <div className="trace-tabs" role="tablist" aria-label="Trace views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'flow'}
+                  className={tab === 'flow' ? 'selected' : ''}
+                  onClick={() => setTab('flow')}
+                >
+                  <GitBranch size={14} />
+                  <span>System flow</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'logs'}
+                  className={tab === 'logs' ? 'selected' : ''}
+                  onClick={() => setTab('logs')}
+                >
+                  <Terminal size={14} />
+                  <span>Execution logs</span>
+                  {logs.length > 0 && <span className="log-count">{logs.length}</span>}
+                </button>
+              </div>
+
+              <div className="trace-header-right">
+                <span
+                  className={`trace-state ${step === 'complete' ? 'complete' : isRunning ? 'running' : ''}`}
+                >
+                  <i aria-hidden="true" />
+                  {statusLabel}
+                </span>
+                <button
+                  type="button"
+                  className="trace-collapse-btn"
+                  aria-label="Collapse trace panel"
+                  title="Collapse trace panel"
+                  onClick={() => setTraceOpen(false)}
+                >
+                  <PanelRightClose size={16} />
+                </button>
+              </div>
             </div>
-
-            <span className={`trace-state ${step === 'complete' ? 'complete' : isRunning ? 'running' : ''}`}>
-              <i aria-hidden="true" />
-              {statusLabel}
-            </span>
-          </div>
 
           {tab === 'flow' ? (
             <div className="trace-content">
               <div className="trace-intro">
                 <h2>Pipeline execution</h2>
-                <p>Live map of the stages between your question and the grounded answer.</p>
+                <p>Live SVG telemetry graph of ingestion and retrieval.</p>
               </div>
 
-              <div className="rag-diagram" role="img" aria-label="Live retrieval augmented generation flow">
-                <div className="diagram-lane">
-                  <div className="lane-label">Input</div>
-                  {diagramNode('question', 'Question', 'raw text', MessageSquare)}
-                  {diagramNode('embedding', 'Embedding', 'meaning vector', Network)}
-                </div>
+              <SystemFlowGraph
+                kbName={activeKbObj?.name ?? 'Default'}
+                docCount={activeKbObj?.documents.length ?? 0}
+                embeddingLabel={shortEmbeddingName}
+                ingestionStep={ingestionStep}
+                ingestionChunks={ingestionChunks}
+                queryStep={step}
+                inspectedStage={inspectedStage}
+                onInspect={(stageKey) =>
+                  setInspectedStage((prev) => (prev === stageKey ? null : stageKey))
+                }
+                telemetry={{
+                  latencyMs: metricsData?.latency_ms,
+                  embeddingMs: metricsData?.embedding_ms,
+                  dimensions: metricsData?.embedding_dimensions,
+                  chunksUsed: metricsData?.chunks_used,
+                  score: sourceInfo?.score,
+                }}
+              />
 
-                <div className={`diagram-spine ${step !== 'idle' ? 'lit' : ''}`} aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                  <span />
+              {inspectedStage && STAGE_DETAILS[inspectedStage] && (
+                <div className="stage-inspector" aria-label="Stage inspector">
+                  <div className="stage-inspector-head">
+                    <div>
+                      <span className="stage-inspector-badge">
+                        {STAGE_DETAILS[inspectedStage].badge}
+                      </span>
+                      <strong>{STAGE_DETAILS[inspectedStage].title}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="stage-inspector-close"
+                      aria-label="Close stage inspector"
+                      onClick={() => setInspectedStage(null)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                  <p>{STAGE_DETAILS[inspectedStage].desc}</p>
+                  <div className="stage-inspector-io">
+                    <span>
+                      <b>In:</b> {STAGE_DETAILS[inspectedStage].input}
+                    </span>
+                    <span>
+                      <b>Out:</b> {STAGE_DETAILS[inspectedStage].output}
+                    </span>
+                  </div>
                 </div>
-
-                <div className="diagram-lane">
-                  <div className="lane-label">Retrieval</div>
-                  {diagramNode('retrieve', 'Retrieve', 'search chunks', Search)}
-                  {diagramNode('rerank', 'Rerank', 'score evidence', Gauge)}
-                </div>
-
-                <div
-                  className={`diagram-spine ${
-                    step === 'retrieved' || step === 'generating' || step === 'complete' ? 'lit' : ''
-                  }`}
-                  aria-hidden="true"
-                >
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                </div>
-
-                <div className="diagram-lane">
-                  <div className="lane-label">Generation</div>
-                  {diagramNode('context', 'Context', 'assemble prompt', Layers3)}
-                  {diagramNode('answer', 'Answer', 'grounded output', Bot)}
-                </div>
-              </div>
+              )}
 
               <div className="diagram-caption">
                 <span>
@@ -563,6 +1219,7 @@ function App() {
                 <span>
                   <i className="caption-dot pending" /> Waiting
                 </span>
+                <span className="caption-hint">Click any stage to inspect</span>
               </div>
 
               {sourceInfo ? (
@@ -641,71 +1298,43 @@ function App() {
             </div>
           </div>
         </section>
-      </main>
-
-      {showUpload && (
-        <div
-          className="modal-backdrop"
-          onMouseDown={(event) => event.target === event.currentTarget && setShowUpload(false)}
-        >
-          <div className="upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title">
-            <button
-              type="button"
-              className="modal-x"
-              aria-label="Close modal"
-              onClick={() => setShowUpload(false)}
-            >
-              <X size={18} />
-            </button>
-
-            <h2 id="upload-title">Knowledge base</h2>
-            <p>Upload plain text or Markdown files to index them for vector retrieval.</p>
-
-            <label
-              className={`dropzone ${isDragging ? 'dragging' : ''}`}
-              onDragOver={(event) => {
-                event.preventDefault()
-                setIsDragging(true)
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={handleDrop}
-            >
-              <UploadCloud size={24} />
-              <strong>Choose a file or drop it here</strong>
-              <span>Supports .txt, .md, and .markdown</span>
-              <input
-                type="file"
-                accept=".txt,.md,.markdown"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file) void uploadFile(file)
+        ) : (
+          <aside
+            className={`trace-expand-rail ${step === 'complete' ? 'complete' : isRunning ? 'running' : ''}`}
+            aria-label="Collapsed trace tabs"
+          >
+            <div className="rail-tabs">
+              <button
+                type="button"
+                className={`rail-tab ${tab === 'flow' ? 'selected' : ''}`}
+                title="Open System flow"
+                onClick={() => {
+                  setTab('flow')
+                  setTraceOpen(true)
                 }}
-              />
-            </label>
+              >
+                <GitBranch size={14} />
+                <span>System flow</span>
+              </button>
 
-            {uploadStatus && <div className="upload-status">{uploadStatus}</div>}
-
-            <div className="indexed-list">
-              <div className="indexed-list-head">
-                <span>Indexed files</span>
-                <b>{documents.length}</b>
-              </div>
-              {documents.length === 0 ? (
-                <p className="indexed-empty">No documents indexed yet.</p>
-              ) : (
-                <ul>
-                  {documents.map((doc) => (
-                    <li key={doc}>
-                      <FileText size={13} />
-                      <span>{doc}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <button
+                type="button"
+                className={`rail-tab ${tab === 'logs' ? 'selected' : ''}`}
+                title="Open Execution logs"
+                onClick={() => {
+                  setTab('logs')
+                  setTraceOpen(true)
+                }}
+              >
+                <Terminal size={14} />
+                <span>Execution logs</span>
+                {logs.length > 0 && <b className="rail-log-count">{logs.length}</b>}
+              </button>
             </div>
-          </div>
-        </div>
-      )}
+
+            <i className="trace-expand-dot" title={statusLabel} aria-hidden="true" />
+          </aside>
+        )}
     </div>
   )
 }

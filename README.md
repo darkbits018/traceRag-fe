@@ -1,71 +1,79 @@
-# Retrieval Lab Frontend
+# TraceRAG
 
-React and TypeScript workspace for exploring uploaded documents, comparing retrieval strategies, inspecting generated answers, and running repeatable retrieval benchmarks. The frontend talks to the [Retrieval Lab backend](https://github.com/darkbits018/RetrievalLab-be).
+**Ask questions about your documents and see how every answer is found—step by step, in plain English.**
 
-## Features
+TraceRAG turns document Q&A into a transparent, visual workspace. Instead of guessing where an AI answer came from, you can organize your files into separate knowledge bases, ask a question, and watch the system find, score, and verify the exact passage behind the response.
 
-- Upload PDF, DOCX, and Markdown documents and browse extracted document metadata.
-- Delete documents from the current workspace with a confirmation step.
-- Compare keyword, vector, and hybrid retrieval using a shared query, document selection, and top-k setting.
-- Compare retrieved evidence or generated answers, citations, timing, and faithfulness assessments.
-- Build labeled benchmark cases from selected source-text passages, save benchmark datasets, rerun them, and inspect run history.
-- View Recall@k, Precision@k, MRR, nDCG@k, and retrieval latency for each strategy.
+---
 
-## Requirements
+## Workspace at a Glance
 
-- Node.js 18 or newer and npm.
-- A running Retrieval Lab backend. Answer comparison also requires the backend's optional LLM provider configuration.
-
-## Quick start
-
-```powershell
-npm install
-Copy-Item .env.example .env
-npm run dev
-```
-
-Open the Vite URL shown in the terminal (normally `http://localhost:5173`). By default, the API uses the same host as the page (for example, `http://127.0.0.1:5176` calls `http://127.0.0.1:8000/api/v1`). This keeps the session cookie on the same site during local development.
-
-To use a different backend, set `VITE_API_BASE_URL` in `.env` before starting Vite. Keep the frontend and API on the same site when using cookie-based sessions:
-
-```dotenv
-VITE_API_BASE_URL=http://localhost:8000/api/v1
-```
-
-The backend must allow the frontend origin in its `CORS_ORIGINS`, usually `http://localhost:5173`. Start the backend separately; see its [setup guide](https://github.com/darkbits018/RetrievalLab-be/blob/feature/backend-foundation/README.md).
-
-The app starts an isolated temporary workspace through `GET /session`. Documents and evaluation data are scoped to that browser workspace and expire after the configured inactivity period (24 hours by default). If backend OIDC is configured, **Sign in to save** promotes the current workspace to persistent account storage. Read the backend [security model](https://github.com/darkbits018/RetrievalLab-be/blob/feature/backend-foundation/docs/SECURITY.md) before deployment.
-
-For a public deployment with a private backend, set `VITE_API_BASE_URL=/api/v1` and route that same-origin path through your host's private proxy/BFF. A public static frontend cannot reach a network-private backend by itself. Keep API, provider, and OIDC secrets on the backend or proxy, never in `VITE_*` variables.
-
-## Scripts
-
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Start Vite development server |
-| `npm run build` | Type-check with TypeScript and produce a production build in `dist/` |
-| `npm run preview` | Serve the built app locally for preview |
-
-## Workspace guide
-
-- **Overview:** document and evaluation activity summaries.
-- **Documents:** upload supported files and inspect the API-backed document list.
-- **Compare:** run the same query through all three strategies with consistent inputs. Switch between retrieved-evidence and generated-answer comparison.
-- **Evaluations:** select relevant source text for each question, save a benchmark, rerun it, and inspect persisted results.
-
-See [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md) for detailed usage and [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for architecture and frontend API configuration. Metric meanings and limits are described in the backend [metrics guide](https://github.com/darkbits018/RetrievalLab-be/blob/feature/backend-foundation/docs/METRICS.md).
-
-## Project structure
+The workspace is split into three focused areas, with collapsible sidebars on both edges so you can keep only what you need in view:
 
 ```text
-src/
-  app/App.tsx       workspace pages and UI state
-  lib/api.ts        typed backend API client
-  *.css             application and page styling
-  main.tsx          React entry point
-docs/               usage and frontend development guides
++-------------------+-----------------------------------+-------------------+
+|  Knowledge Base   |             TraceRAG              |    Live Trace     |
+|  (Left Drawer)    |         (Center Workspace)        |  (Right Drawer)   |
+|                   |                                   |                   |
+| • Create & switch | • Ask questions in plain language | • System flow map |
+|   knowledge bases | • View grounded answers           | • Plain-English   |
+| • Upload .txt or  | • See exact source & match score  |   execution logs  |
+|   .md documents   | • Clear chat anytime              | • Top passage &   |
+| • Delete files or |                                   |   response metrics|
+|   collections     |                                   |                   |
++-------------------+-----------------------------------+-------------------+
 ```
 
-## License
+---
 
-No license has been declared yet. Ask the repository owner before reusing this project outside its intended context.
+## Key Features
+
+### 1. Multiple Knowledge Bases
+- Keep topics separate by creating dedicated knowledge bases (for example: *Product Docs*, *HR Policies*, or *Research Notes*).
+- Switch between collections with a single click—your questions only search the active knowledge base.
+- Remove custom collections whenever you no longer need them.
+
+### 2. Simple Document Management
+- Drag and drop or browse to upload **plain text (`.txt`)** and **Markdown (`.md`, `.markdown`)** files directly into any knowledge base.
+- View every file inside a collection and delete individual documents with a quick confirmation step.
+
+### 3. Grounded Answers with Source Proof
+- Every answer includes a citation badge showing the **document name**, **passage number**, and **match score**.
+- If no relevant information exists in the selected knowledge base, TraceRAG tells you honestly instead of making something up.
+
+### 4. Live System Flow & Plain-English Logs
+- **System flow:** Watch your question move through **Input** (Question → Embedding), **Retrieval** (Retrieve → Rerank), and **Generation** (Context → Answer) in real time.
+- **Execution logs:** Read a clear, timestamped timeline explaining every decision the system made.
+- **Metrics strip:** Check response time, passages used, confidence score, and active model at a glance.
+
+---
+
+## How to Use TraceRAG
+
+1. **Open the left sidebar** and click **Knowledge base** to pick an existing collection or create a new one.
+2. **Add your documents** using the **Add document** tab (drag and drop `.txt` or `.md` files).
+3. **Type a question** in the center chat box (or click one of the starter prompts).
+4. **Inspect the right sidebar** to watch the live pipeline, read the top-matching passage, or review the plain-English logs.
+
+---
+
+## Running Locally
+
+You will need **Node.js (18 or newer)** installed on your computer, along with the TraceRAG backend running locally.
+
+1. Install dependencies:
+   ```powershell
+   npm install
+   ```
+2. Start the app:
+   ```powershell
+   npm run dev
+   ```
+3. Open the local link shown in your terminal in any web browser.
+
+---
+
+## Supported File Types
+
+- Plain Text (`.txt`)
+- Markdown (`.md`, `.markdown`)
